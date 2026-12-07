@@ -458,6 +458,9 @@ public class LineageDatabaseHelper extends SQLiteOpenHelper{
             loadIntegerSetting(stmt, LineageSettings.System.FORCE_SHOW_NAVBAR,
                     R.integer.def_force_show_navbar);
 
+            loadIntegerSetting(stmt, LineageSettings.System.KEY_MENU_ACTION,
+                    R.integer.def_key_menu_action);
+
             loadIntegerSetting(stmt, LineageSettings.System.STATUS_BAR_QUICK_QS_PULLDOWN,
                     R.integer.def_qs_quick_pulldown);
 
