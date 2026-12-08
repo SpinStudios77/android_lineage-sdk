@@ -261,10 +261,11 @@ public final class LineageBatteryLights {
                     LineageSettings.System.BATTERY_LIGHT_ENABLED,
                     1, UserHandle.USER_CURRENT) != 0;
 
-            // Battery light disabled if fully charged
+            // Battery light disabled if fully charged (default off: keep showing the full color;
+            // keep in sync with LineageParts' BatteryLightSettings)
             mLightFullChargeDisabled = LineageSettings.System.getIntForUser(resolver,
                     LineageSettings.System.BATTERY_LIGHT_FULL_CHARGE_DISABLED,
-                    1, UserHandle.USER_CURRENT) != 0;
+                    0, UserHandle.USER_CURRENT) != 0;
 
             // Low battery pulse
             mLedPulseEnabled = LineageSettings.System.getIntForUser(resolver,
