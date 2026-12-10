@@ -485,6 +485,9 @@ public class LineageDatabaseHelper extends SQLiteOpenHelper{
             loadBooleanSetting(stmt, LineageSettings.System.SWAP_VOLUME_KEYS_ON_ROTATION,
                     R.bool.def_swap_volume_keys_on_rotation);
 
+            loadBooleanSetting(stmt, LineageSettings.System.BUTTON_BACKLIGHT_ONLY_WHEN_PRESSED,
+                    R.bool.def_button_backlight_only_when_pressed);
+
             loadIntegerSetting(stmt, LineageSettings.System.STATUS_BAR_BATTERY_STYLE,
                     R.integer.def_battery_style);
 

@@ -75,6 +75,9 @@
     -->
     <integer name="def_clock_position">2</integer>
 
+    <!-- Default for LineageSettings.System.BUTTON_BACKLIGHT_ONLY_WHEN_PRESSED -->
+    <bool name="def_button_backlight_only_when_pressed">false</bool>
+
     <!-- Defaults for AOSP Global -->
 
     <!-- Default for Settings.Global.DISABLE_WINDOW_BLURS -->
