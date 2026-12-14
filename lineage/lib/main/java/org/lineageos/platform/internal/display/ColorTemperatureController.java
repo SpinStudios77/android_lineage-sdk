@@ -85,6 +85,8 @@ public class ColorTemperatureController extends LiveDisplayFeature {
     private final float[] mNightLightCoefficientsNative;
     private final int mNightLightDefaultTemperature;
     private float[] mNightLightRgb = new float[] { 1.0f, 1.0f, 1.0f };
+    /** Set by the first onUpdate(): LiveDisplay's state exists from then on. */
+    private boolean mStateReady;
 
     public ColorTemperatureController(Context context,
             Handler handler, DisplayHardwareController displayHardware) {
@@ -131,8 +133,9 @@ public class ColorTemperatureController extends LiveDisplayFeature {
     @Override
     public void onStart() {
         if (mNightLightInHardware) {
+            // Applied from onUpdate(): LiveDisplay's state (screen on, etc.) isn't set yet here,
+            // and the color animation reads it.
             registerSettings(NIGHT_DISPLAY_ACTIVATED, NIGHT_DISPLAY_COLOR_TEMPERATURE);
-            updateNightLight();
             return;
         }
         if (!mUseTemperatureAdjustment) {
@@ -162,6 +165,7 @@ public class ColorTemperatureController extends LiveDisplayFeature {
     @Override
     protected void onUpdate() {
         if (mNightLightInHardware) {
+            mStateReady = true;
             updateNightLight();
             return;
         }
@@ -222,6 +226,10 @@ public class ColorTemperatureController extends LiveDisplayFeature {
      * Night Light's own settings, so ColorDisplayService doesn't need a SurfaceFlinger matrix.
      */
     private synchronized void updateNightLight() {
+        if (!mStateReady) {
+            // A settings change before LiveDisplay's first update: onUpdate() applies it.
+            return;
+        }
         final boolean activated = Settings.Secure.getIntForUser(mContext.getContentResolver(),
                 Settings.Secure.NIGHT_DISPLAY_ACTIVATED, 0, UserHandle.USER_CURRENT) == 1;
         int cct = Settings.Secure.getIntForUser(mContext.getContentResolver(),
