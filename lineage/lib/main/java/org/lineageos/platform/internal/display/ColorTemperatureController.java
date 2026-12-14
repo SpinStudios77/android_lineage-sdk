@@ -12,8 +12,13 @@ import static lineageos.hardware.LiveDisplayManager.MODE_OFF;
 
 import android.animation.ValueAnimator;
 import android.content.Context;
+import android.content.res.Resources;
+import android.hardware.display.ColorDisplayManager;
 import android.net.Uri;
 import android.os.Handler;
+import android.os.SystemProperties;
+import android.os.UserHandle;
+import android.provider.Settings;
 import android.text.format.DateUtils;
 import android.util.MathUtils;
 import android.util.Range;
@@ -59,6 +64,28 @@ public class ColorTemperatureController extends LiveDisplayFeature {
     private static final Uri DISPLAY_TEMPERATURE_NIGHT =
             LineageSettings.System.getUriFor(LineageSettings.System.DISPLAY_TEMPERATURE_NIGHT);
 
+    /**
+     * Devices whose display hardware can't apply color matrices (e.g. HWC 1.x) set this so
+     * Android's Night Light tint goes through the color calibration HAL (in hardware) instead of
+     * a SurfaceFlinger color matrix, which would force GPU composition. ColorDisplayService then
+     * leaves the Night Light matrix as identity.
+     */
+    private static final String PROP_NIGHT_LIGHT_HW = "ro.livedisplay.night_light_hw";
+
+    private static final Uri NIGHT_DISPLAY_ACTIVATED =
+            Settings.Secure.getUriFor(Settings.Secure.NIGHT_DISPLAY_ACTIVATED);
+    private static final Uri NIGHT_DISPLAY_COLOR_TEMPERATURE =
+            Settings.Secure.getUriFor(Settings.Secure.NIGHT_DISPLAY_COLOR_TEMPERATURE);
+
+    /** Display gamma, to turn Night Light's linear-space tint into a display-space scale. */
+    private static final double DISPLAY_GAMMA = 2.2;
+
+    private final boolean mNightLightInHardware;
+    private final float[] mNightLightCoefficients;
+    private final float[] mNightLightCoefficientsNative;
+    private final int mNightLightDefaultTemperature;
+    private float[] mNightLightRgb = new float[] { 1.0f, 1.0f, 1.0f };
+
     public ColorTemperatureController(Context context,
             Handler handler, DisplayHardwareController displayHardware) {
         super(context, handler);
@@ -89,10 +116,25 @@ public class ColorTemperatureController extends LiveDisplayFeature {
                 mColorTemperatureRange.getUpper());
 
         mInterpolator = new AccelerateDecelerateInterpolator();
+
+        mNightLightInHardware = mNightDisplayAvailable
+                && SystemProperties.getBoolean(PROP_NIGHT_LIGHT_HW, false)
+                && mDisplayHardware.hasColorAdjustment();
+        mNightLightCoefficients = getFrameworkFloats(
+                "config_nightDisplayColorTemperatureCoefficients");
+        mNightLightCoefficientsNative = getFrameworkFloats(
+                "config_nightDisplayColorTemperatureCoefficientsNative");
+        mNightLightDefaultTemperature = getFrameworkInteger(
+                "config_nightDisplayColorTemperatureDefault", 2850);
     }
 
     @Override
     public void onStart() {
+        if (mNightLightInHardware) {
+            registerSettings(NIGHT_DISPLAY_ACTIVATED, NIGHT_DISPLAY_COLOR_TEMPERATURE);
+            updateNightLight();
+            return;
+        }
         if (!mUseTemperatureAdjustment) {
             return;
         }
@@ -113,16 +155,27 @@ public class ColorTemperatureController extends LiveDisplayFeature {
                 caps.set(LiveDisplayManager.FEATURE_COLOR_BALANCE);
             }
         }
-        return mUseTemperatureAdjustment;
+        // Following Night Light adds no LiveDisplay mode, but the feature must stay running.
+        return mUseTemperatureAdjustment || mNightLightInHardware;
     }
 
     @Override
     protected void onUpdate() {
+        if (mNightLightInHardware) {
+            updateNightLight();
+            return;
+        }
         updateColorTemperature();
     }
 
     @Override
     protected void onScreenStateChanged() {
+        if (mNightLightInHardware) {
+            if (isScreenOn()) {
+                updateNightLight();
+            }
+            return;
+        }
         if (mAnimator != null && mAnimator.isRunning() && !isScreenOn()) {
             mAnimator.cancel();
         } else {
@@ -137,6 +190,10 @@ public class ColorTemperatureController extends LiveDisplayFeature {
 
     @Override
     protected synchronized void onSettingsChanged(Uri uri) {
+        if (mNightLightInHardware) {
+            updateNightLight();
+            return;
+        }
         if (uri == null || uri.equals(DISPLAY_TEMPERATURE_DAY)) {
             mDayTemperature = getDayColorTemperature();
         }
@@ -156,6 +213,91 @@ public class ColorTemperatureController extends LiveDisplayFeature {
         pw.println("  ColorTemperatureController State:");
         pw.println("    mColorTemperature=" + mColorTemperature);
         pw.println("    isTransitioning=" + isTransitioning());
+        pw.println("    mNightLightInHardware=" + mNightLightInHardware);
+        pw.println("    mNightLightRgb=" + java.util.Arrays.toString(mNightLightRgb));
+    }
+
+    /**
+     * Applies Android's Night Light tint through the color calibration HAL (KCAL on hlte), from
+     * Night Light's own settings, so ColorDisplayService doesn't need a SurfaceFlinger matrix.
+     */
+    private synchronized void updateNightLight() {
+        final boolean activated = Settings.Secure.getIntForUser(mContext.getContentResolver(),
+                Settings.Secure.NIGHT_DISPLAY_ACTIVATED, 0, UserHandle.USER_CURRENT) == 1;
+        int cct = Settings.Secure.getIntForUser(mContext.getContentResolver(),
+                Settings.Secure.NIGHT_DISPLAY_COLOR_TEMPERATURE, -1, UserHandle.USER_CURRENT);
+        if (cct < 0) {
+            cct = mNightLightDefaultTemperature;
+        }
+
+        mNightLightRgb = activated ? nightLightRgb(cct) : new float[] { 1.0f, 1.0f, 1.0f };
+        if (DEBUG) {
+            Slog.d(TAG, "Night Light " + (activated ? cct + "K" : "off") + " -> "
+                    + java.util.Arrays.toString(mNightLightRgb));
+        }
+        mDisplayHardware.setAdditionalAdjustment(mNightLightRgb);
+    }
+
+    /**
+     * Computes Night Light's per-channel scale for a color temperature, with the same
+     * coefficients as ColorDisplayService. When it would use them in linear space (every color
+     * mode but "saturated"), the scale is converted to display (gamma) space, since the hardware
+     * scales the encoded pixel values.
+     *
+     * @param cct color temperature in Kelvin
+     * @return red, green and blue scales between 0 and 1
+     */
+    private float[] nightLightRgb(int cct) {
+        boolean linear = true;
+        try {
+            final ColorDisplayManager cdm = mContext.getSystemService(ColorDisplayManager.class);
+            linear = cdm.getColorMode() != ColorDisplayManager.COLOR_MODE_SATURATED;
+        } catch (RuntimeException e) {
+            Slog.w(TAG, "Can't read the color mode, assuming a linear Night Light matrix", e);
+        }
+        final float[] c = linear ? mNightLightCoefficients : mNightLightCoefficientsNative;
+        final float[] rgb = new float[3];
+        for (int i = 0; i < 3; i++) {
+            float v = (c.length >= 9)
+                    ? (float) cct * cct * c[i * 3] + cct * c[i * 3 + 1] + c[i * 3 + 2]
+                    : 1.0f;
+            v = MathUtils.constrain(v, 0.0f, 1.0f);
+            rgb[i] = linear ? (float) Math.pow(v, 1.0 / DISPLAY_GAMMA) : v;
+        }
+        return rgb;
+    }
+
+    /**
+     * Reads a float string-array resource of the framework (android package).
+     *
+     * @param name resource name
+     * @return the parsed values, or an empty array if the resource is missing
+     */
+    private static float[] getFrameworkFloats(String name) {
+        final Resources res = Resources.getSystem();
+        final int id = res.getIdentifier(name, "array", "android");
+        if (id == 0) {
+            return new float[0];
+        }
+        final String[] values = res.getStringArray(id);
+        final float[] out = new float[values.length];
+        for (int i = 0; i < values.length; i++) {
+            out[i] = Float.parseFloat(values[i]);
+        }
+        return out;
+    }
+
+    /**
+     * Reads an integer resource of the framework (android package).
+     *
+     * @param name resource name
+     * @param def value to use if the resource is missing
+     * @return the resource's value, or def
+     */
+    private static int getFrameworkInteger(String name, int def) {
+        final Resources res = Resources.getSystem();
+        final int id = res.getIdentifier(name, "integer", "android");
+        return id == 0 ? def : res.getInteger(id);
     }
 
     private final Runnable mTransitionRunnable = this::updateColorTemperature;
