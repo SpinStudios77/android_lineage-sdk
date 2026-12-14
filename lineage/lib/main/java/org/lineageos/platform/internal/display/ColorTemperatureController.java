@@ -77,6 +77,18 @@ public class ColorTemperatureController extends LiveDisplayFeature {
     private static final Uri NIGHT_DISPLAY_COLOR_TEMPERATURE =
             Settings.Secure.getUriFor(Settings.Secure.NIGHT_DISPLAY_COLOR_TEMPERATURE);
 
+    /**
+     * Same as {@link #PROP_NIGHT_LIGHT_HW} for Extra dim (reduce bright colors): its dimming goes
+     * through the color calibration HAL, multiplied with Night Light, and ColorDisplayService
+     * leaves its matrix as identity.
+     */
+    private static final String PROP_EXTRA_DIM_HW = "ro.livedisplay.extra_dim_hw";
+
+    private static final Uri REDUCE_BRIGHT_COLORS_ACTIVATED =
+            Settings.Secure.getUriFor(Settings.Secure.REDUCE_BRIGHT_COLORS_ACTIVATED);
+    private static final Uri REDUCE_BRIGHT_COLORS_LEVEL =
+            Settings.Secure.getUriFor(Settings.Secure.REDUCE_BRIGHT_COLORS_LEVEL);
+
     /** Display gamma, to turn Night Light's linear-space tint into a display-space scale. */
     private static final double DISPLAY_GAMMA = 2.2;
 
@@ -85,6 +97,16 @@ public class ColorTemperatureController extends LiveDisplayFeature {
     private final float[] mNightLightCoefficientsNative;
     private final int mNightLightDefaultTemperature;
     private float[] mNightLightRgb = new float[] { 1.0f, 1.0f, 1.0f };
+
+    private final boolean mExtraDimInHardware;
+    private final float[] mExtraDimCoefficients;
+    private final float[] mExtraDimCoefficientsNonlinear;
+    private final int mExtraDimDefaultLevel;
+    private float mExtraDimScale = 1.0f;
+
+    /** Whether this controller applies Night Light and/or Extra dim in hardware. */
+    private final boolean mTintInHardware;
+
     /** Set by the first onUpdate(): LiveDisplay's state exists from then on. */
     private boolean mStateReady;
 
@@ -128,14 +150,31 @@ public class ColorTemperatureController extends LiveDisplayFeature {
                 "config_nightDisplayColorTemperatureCoefficientsNative");
         mNightLightDefaultTemperature = getFrameworkInteger(
                 "config_nightDisplayColorTemperatureDefault", 2850);
+
+        // Not with LiveDisplay's own color temperature, which uses the same adjustment slot.
+        mExtraDimInHardware = !mUseTemperatureAdjustment
+                && SystemProperties.getBoolean(PROP_EXTRA_DIM_HW, false)
+                && mDisplayHardware.hasColorAdjustment();
+        mExtraDimCoefficients = getFrameworkFloats("config_reduceBrightColorsCoefficients");
+        mExtraDimCoefficientsNonlinear = getFrameworkFloats(
+                "config_reduceBrightColorsCoefficientsNonlinear");
+        mExtraDimDefaultLevel = getFrameworkInteger(
+                "config_reduceBrightColorsStrengthDefault", 50);
+
+        mTintInHardware = mNightLightInHardware || mExtraDimInHardware;
     }
 
     @Override
     public void onStart() {
-        if (mNightLightInHardware) {
+        if (mTintInHardware) {
             // Applied from onUpdate(): LiveDisplay's state (screen on, etc.) isn't set yet here,
             // and the color animation reads it.
-            registerSettings(NIGHT_DISPLAY_ACTIVATED, NIGHT_DISPLAY_COLOR_TEMPERATURE);
+            if (mNightLightInHardware) {
+                registerSettings(NIGHT_DISPLAY_ACTIVATED, NIGHT_DISPLAY_COLOR_TEMPERATURE);
+            }
+            if (mExtraDimInHardware) {
+                registerSettings(REDUCE_BRIGHT_COLORS_ACTIVATED, REDUCE_BRIGHT_COLORS_LEVEL);
+            }
             return;
         }
         if (!mUseTemperatureAdjustment) {
@@ -158,15 +197,16 @@ public class ColorTemperatureController extends LiveDisplayFeature {
                 caps.set(LiveDisplayManager.FEATURE_COLOR_BALANCE);
             }
         }
-        // Following Night Light adds no LiveDisplay mode, but the feature must stay running.
-        return mUseTemperatureAdjustment || mNightLightInHardware;
+        // Following Night Light / Extra dim adds no LiveDisplay mode, but the feature must stay
+        // running.
+        return mUseTemperatureAdjustment || mTintInHardware;
     }
 
     @Override
     protected void onUpdate() {
-        if (mNightLightInHardware) {
+        if (mTintInHardware) {
             mStateReady = true;
-            updateNightLight();
+            updateHardwareTint();
             return;
         }
         updateColorTemperature();
@@ -174,9 +214,9 @@ public class ColorTemperatureController extends LiveDisplayFeature {
 
     @Override
     protected void onScreenStateChanged() {
-        if (mNightLightInHardware) {
+        if (mTintInHardware) {
             if (isScreenOn()) {
-                updateNightLight();
+                updateHardwareTint();
             }
             return;
         }
@@ -194,8 +234,8 @@ public class ColorTemperatureController extends LiveDisplayFeature {
 
     @Override
     protected synchronized void onSettingsChanged(Uri uri) {
-        if (mNightLightInHardware) {
-            updateNightLight();
+        if (mTintInHardware) {
+            updateHardwareTint();
             return;
         }
         if (uri == null || uri.equals(DISPLAY_TEMPERATURE_DAY)) {
@@ -219,31 +259,104 @@ public class ColorTemperatureController extends LiveDisplayFeature {
         pw.println("    isTransitioning=" + isTransitioning());
         pw.println("    mNightLightInHardware=" + mNightLightInHardware);
         pw.println("    mNightLightRgb=" + java.util.Arrays.toString(mNightLightRgb));
+        pw.println("    mExtraDimInHardware=" + mExtraDimInHardware);
+        pw.println("    mExtraDimScale=" + mExtraDimScale);
     }
 
     /**
-     * Applies Android's Night Light tint through the color calibration HAL (KCAL on hlte), from
-     * Night Light's own settings, so ColorDisplayService doesn't need a SurfaceFlinger matrix.
+     * Applies Android's Night Light tint and Extra dim through the color calibration HAL (KCAL on
+     * hlte), from their own settings, multiplied into one additional adjustment, so
+     * ColorDisplayService doesn't need SurfaceFlinger matrices for them.
      */
-    private synchronized void updateNightLight() {
+    private synchronized void updateHardwareTint() {
         if (!mStateReady) {
             // A settings change before LiveDisplay's first update: onUpdate() applies it.
             return;
         }
-        final boolean activated = Settings.Secure.getIntForUser(mContext.getContentResolver(),
-                Settings.Secure.NIGHT_DISPLAY_ACTIVATED, 0, UserHandle.USER_CURRENT) == 1;
-        int cct = Settings.Secure.getIntForUser(mContext.getContentResolver(),
-                Settings.Secure.NIGHT_DISPLAY_COLOR_TEMPERATURE, -1, UserHandle.USER_CURRENT);
-        if (cct < 0) {
-            cct = mNightLightDefaultTemperature;
+        final boolean linear = isLinearColorMatrix();
+
+        mNightLightRgb = new float[] { 1.0f, 1.0f, 1.0f };
+        boolean nightLight = false;
+        int cct = -1;
+        if (mNightLightInHardware) {
+            nightLight = getSecureInt(Settings.Secure.NIGHT_DISPLAY_ACTIVATED, 0) == 1;
+            cct = getSecureInt(Settings.Secure.NIGHT_DISPLAY_COLOR_TEMPERATURE, -1);
+            if (cct < 0) {
+                cct = mNightLightDefaultTemperature;
+            }
+            if (nightLight) {
+                mNightLightRgb = nightLightRgb(cct, linear);
+            }
         }
 
-        mNightLightRgb = activated ? nightLightRgb(cct) : new float[] { 1.0f, 1.0f, 1.0f };
-        if (DEBUG) {
-            Slog.d(TAG, "Night Light " + (activated ? cct + "K" : "off") + " -> "
-                    + java.util.Arrays.toString(mNightLightRgb));
+        mExtraDimScale = 1.0f;
+        boolean extraDim = false;
+        int level = -1;
+        if (mExtraDimInHardware) {
+            extraDim = getSecureInt(Settings.Secure.REDUCE_BRIGHT_COLORS_ACTIVATED, 0) == 1;
+            level = getSecureInt(Settings.Secure.REDUCE_BRIGHT_COLORS_LEVEL,
+                    mExtraDimDefaultLevel);
+            if (extraDim) {
+                mExtraDimScale = extraDimScale(level, linear);
+            }
         }
-        mDisplayHardware.setAdditionalAdjustment(mNightLightRgb);
+
+        final float[] rgb = new float[3];
+        for (int i = 0; i < 3; i++) {
+            rgb[i] = mNightLightRgb[i] * mExtraDimScale;
+        }
+        if (DEBUG) {
+            Slog.d(TAG, "Night Light " + (nightLight ? cct + "K" : "off") + ", Extra dim "
+                    + (extraDim ? level + "%" : "off") + " -> " + java.util.Arrays.toString(rgb));
+        }
+        mDisplayHardware.setAdditionalAdjustment(rgb);
+    }
+
+    /**
+     * Reads a Settings.Secure integer for the current user.
+     *
+     * @param name setting name
+     * @param def value when unset
+     * @return the setting's value, or def
+     */
+    private int getSecureInt(String name, int def) {
+        return Settings.Secure.getIntForUser(mContext.getContentResolver(), name, def,
+                UserHandle.USER_CURRENT);
+    }
+
+    /**
+     * Tells whether ColorDisplayService applies its tints in linear space, which it does in every
+     * color mode but "saturated".
+     *
+     * @return true for linear-space tints (they then need converting to display gamma)
+     */
+    private boolean isLinearColorMatrix() {
+        try {
+            final ColorDisplayManager cdm = mContext.getSystemService(ColorDisplayManager.class);
+            return cdm.getColorMode() != ColorDisplayManager.COLOR_MODE_SATURATED;
+        } catch (RuntimeException e) {
+            Slog.w(TAG, "Can't read the color mode, assuming linear color matrices", e);
+            return true;
+        }
+    }
+
+    /**
+     * Computes Extra dim's scale for a strength level, with the same coefficients as
+     * ReduceBrightColorsTintController, converted to display (gamma) space when it would apply
+     * it in linear space.
+     *
+     * @param level strength in percent (0-100)
+     * @param linear whether ColorDisplayService uses linear-space matrices
+     * @return the scale for all three channels, between 0 and 1
+     */
+    private float extraDimScale(int level, boolean linear) {
+        final float[] c = linear ? mExtraDimCoefficients : mExtraDimCoefficientsNonlinear;
+        if (c.length < 3) {
+            return 1.0f;
+        }
+        final float p = MathUtils.constrain(level, 0, 100) / 100f;
+        final float v = MathUtils.constrain(p * p * c[0] + p * c[1] + c[2], 0.0f, 1.0f);
+        return linear ? (float) Math.pow(v, 1.0 / DISPLAY_GAMMA) : v;
     }
 
     /**
@@ -253,16 +366,10 @@ public class ColorTemperatureController extends LiveDisplayFeature {
      * scales the encoded pixel values.
      *
      * @param cct color temperature in Kelvin
+     * @param linear whether ColorDisplayService uses linear-space matrices
      * @return red, green and blue scales between 0 and 1
      */
-    private float[] nightLightRgb(int cct) {
-        boolean linear = true;
-        try {
-            final ColorDisplayManager cdm = mContext.getSystemService(ColorDisplayManager.class);
-            linear = cdm.getColorMode() != ColorDisplayManager.COLOR_MODE_SATURATED;
-        } catch (RuntimeException e) {
-            Slog.w(TAG, "Can't read the color mode, assuming a linear Night Light matrix", e);
-        }
+    private float[] nightLightRgb(int cct, boolean linear) {
         final float[] c = linear ? mNightLightCoefficients : mNightLightCoefficientsNative;
         final float[] rgb = new float[3];
         for (int i = 0; i < 3; i++) {
