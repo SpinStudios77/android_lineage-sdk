@@ -20,6 +20,10 @@
     <!-- Proximity check on screen on default -->
     <java-symbol type="bool" name="config_proximityCheckOnWakeEnabledByDefault" />
 
+    <!-- Proximity check on screen on: raw reading second stage -->
+    <java-symbol type="string" name="config_proximityCheckOnWakeRawNode" />
+    <java-symbol type="integer" name="config_proximityCheckOnWakeRawNearThreshold" />
+
     <!-- Status bar DT2S gesture -->
     <java-symbol type="bool" name="config_dt2sGestureAvailable" />
     <java-symbol type="bool" name="config_dt2sGestureEnabledByDefault" />

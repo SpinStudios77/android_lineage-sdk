@@ -11,6 +11,15 @@
     <integer name="config_proximityCheckTimeout">250</integer>
     <bool name="config_proximityCheckOnWakeEnabledByDefault">false</bool>
 
+    <!-- Optional second stage of the proximity check on wake, for sensors that report only
+         near/far: when the sensor reports "near", read this node (e.g. a sysfs file holding the
+         raw reflection value as a decimal number) and block the wake-up only if the value is at
+         least config_proximityCheckOnWakeRawNearThreshold. This lets the wake check require an
+         object closer than the sensor's own near threshold, which stays tuned for gestures.
+         Leave the node empty to trust the sensor's near/far. -->
+    <string name="config_proximityCheckOnWakeRawNode" translatable="false"></string>
+    <integer name="config_proximityCheckOnWakeRawNearThreshold">0</integer>
+
     <!-- Default values for status bar DT2S gesture -->
     <bool name="config_dt2sGestureAvailable">true</bool>
     <bool name="config_dt2sGestureEnabledByDefault">true</bool>
