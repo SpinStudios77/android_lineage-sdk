@@ -2989,6 +2989,17 @@ public final class LineageSettings {
 
         /** @hide */
         public static final Validator BERRY_BLACK_THEME_VALIDATOR = sBooleanValidator;
+
+        /**
+         * Whether the hardware home button keeps working while the on-screen navigation bar
+         * replaces the hardware keys ({@link System#FORCE_SHOW_NAVBAR}).
+         * 0 = off (default: every hardware navigation key is turned off), 1 = on
+         * @hide
+         */
+        public static final String NAVBAR_KEEP_HOME_KEY = "navbar_keep_home_key";
+
+        /** @hide */
+        public static final Validator NAVBAR_KEEP_HOME_KEY_VALIDATOR = sBooleanValidator;
         // endregion
 
         /**
@@ -3020,6 +3031,7 @@ public final class LineageSettings {
             VALIDATORS.put(NETWORK_TRAFFIC_SHOW_UNITS, NETWORK_TRAFFIC_SHOW_UNITS_VALIDATOR);
             VALIDATORS.put(TRUST_WARNINGS, TRUST_WARNINGS_VALIDATOR);
             VALIDATORS.put(VOLUME_PANEL_ON_LEFT, VOLUME_PANEL_ON_LEFT_VALIDATOR);
+            VALIDATORS.put(NAVBAR_KEEP_HOME_KEY, NAVBAR_KEEP_HOME_KEY_VALIDATOR);
         }
     }
 
