@@ -89,7 +89,7 @@ public class ColorTemperatureController extends LiveDisplayFeature {
     private static final Uri REDUCE_BRIGHT_COLORS_LEVEL =
             Settings.Secure.getUriFor(Settings.Secure.REDUCE_BRIGHT_COLORS_LEVEL);
 
-    /** Display gamma, to turn Night Light's linear-space tint into a display-space scale. */
+    /** Display gamma, to turn Extra dim's linear-space scale into a display-space one. */
     private static final double DISPLAY_GAMMA = 2.2;
 
     private final boolean mNightLightInHardware;
@@ -361,9 +361,10 @@ public class ColorTemperatureController extends LiveDisplayFeature {
 
     /**
      * Computes Night Light's per-channel scale for a color temperature, with the same
-     * coefficients as ColorDisplayService. When it would use them in linear space (every color
-     * mode but "saturated"), the scale is converted to display (gamma) space, since the hardware
-     * scales the encoded pixel values.
+     * coefficients as ColorDisplayService. They are not converted to display (gamma) space:
+     * SurfaceFlinger's RenderEngine applies them to the encoded pixel values, too, even if they
+     * are meant for linear ones. Converted ones only have half the effect (at the strongest
+     * setting 70 % of the blue is left instead of 46 %).
      *
      * @param cct color temperature in Kelvin
      * @param linear whether ColorDisplayService uses linear-space matrices
@@ -376,8 +377,7 @@ public class ColorTemperatureController extends LiveDisplayFeature {
             float v = (c.length >= 9)
                     ? (float) cct * cct * c[i * 3] + cct * c[i * 3 + 1] + c[i * 3 + 2]
                     : 1.0f;
-            v = MathUtils.constrain(v, 0.0f, 1.0f);
-            rgb[i] = linear ? (float) Math.pow(v, 1.0 / DISPLAY_GAMMA) : v;
+            rgb[i] = MathUtils.constrain(v, 0.0f, 1.0f);
         }
         return rgb;
     }
