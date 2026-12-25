@@ -14,6 +14,7 @@ import android.os.IBinder;
 import android.os.Parcel;
 import android.os.RemoteException;
 import android.os.ServiceManager;
+import android.os.SystemProperties;
 import android.util.MathUtils;
 import android.util.Slog;
 import android.view.animation.LinearInterpolator;
@@ -54,6 +55,19 @@ public class DisplayHardwareController extends LiveDisplayFeature {
 
     private final int mMaxColor;
 
+    /**
+     * Set for devices whose hardware keeps its colors while the screen is off. Other values in it
+     * than ours then come from somebody else, for example a kernel manager, and we keep them.
+     */
+    private static final String PROP_ADOPT_COLORS = "ro.livedisplay.adopt_hardware_colors";
+    private final boolean mAdoptColors;
+
+    /** The colors in the hardware after our last change, null while they are unknown. */
+    private int[] mWrittenColors;
+
+    /** The additional adjustment that is part of mWrittenColors. */
+    private final float[] mWrittenAdjustment = getDefaultAdjustment();
+
     // settings uris
     private static final Uri DISPLAY_AUTO_CONTRAST =
             LineageSettings.System.getUriFor(LineageSettings.System.DISPLAY_AUTO_CONTRAST);
@@ -89,6 +103,8 @@ public class DisplayHardwareController extends LiveDisplayFeature {
 
         mUseColorAdjustment = mHardware
                 .isSupported(LineageHardwareManager.FEATURE_DISPLAY_COLOR_CALIBRATION);
+
+        mAdoptColors = SystemProperties.getBoolean(PROP_ADOPT_COLORS, false);
 
         mUseDisplayModes = mHardware
                 .isSupported(LineageHardwareManager.FEATURE_DISPLAY_MODES);
@@ -179,6 +195,8 @@ public class DisplayHardwareController extends LiveDisplayFeature {
         }
         if (uri == null || uri.equals(DISPLAY_COLOR_ADJUSTMENT)) {
             copyColors(getColorAdjustment(), mColorAdjustment);
+            // The user has chosen new colors here: they replace the ones of somebody else.
+            mWrittenColors = null;
             updateColorAdjustment();
         }
         if (uri == null || uri.equals(DISPLAY_ANTI_FLICKER)) {
@@ -230,6 +248,7 @@ public class DisplayHardwareController extends LiveDisplayFeature {
         pw.println("    mColorAdjustment=" + Arrays.toString(mColorAdjustment));
         pw.println("    mAdditionalAdjustment=" + Arrays.toString(mAdditionalAdjustment));
         pw.println("    hardware setting=" + Arrays.toString(mHardware.getDisplayColorCalibration()));
+        pw.println("    mWrittenColors=" + Arrays.toString(mWrittenColors));
     }
 
     /**
@@ -263,10 +282,49 @@ public class DisplayHardwareController extends LiveDisplayFeature {
         mHardware.set(LineageHardwareManager.FEATURE_ADAPTIVE_BACKLIGHT, isCABCEnabled());
     }
 
+    /**
+     * Remembers which colors are in the hardware after a change of ours.
+     *
+     * @param colors the values that the hardware reports
+     */
+    private void rememberColors(int[] colors) {
+        mWrittenColors = colors;
+        copyColors(mAdditionalAdjustment, mWrittenAdjustment);
+    }
+
+    /**
+     * Takes over colors that somebody else has written to the hardware since our last change. They
+     * replace our calibration until the user changes that in the settings, and Night Light and
+     * Extra dim are applied on top of them. Otherwise they would be gone as soon as the screen
+     * turns on.
+     *
+     * @param additional the additional adjustment that the hardware's colors contain
+     */
+    private void adoptColors(float[] additional) {
+        if (!mAdoptColors || mWrittenColors == null) {
+            return;
+        }
+        final int[] colors = mHardware.getDisplayColorCalibration();
+        if (colors == null || colors.length != 3 || Arrays.equals(colors, mWrittenColors)) {
+            return;
+        }
+        Slog.i(TAG, "Somebody else has set the display's colors to " + Arrays.toString(colors));
+        for (int i = 0; i < 3; i++) {
+            mColorAdjustment[i] = MathUtils.constrain(
+                    (float) colors[i] / mMaxColor / Math.max(additional[i], 0.01f), 0.0f, 1.0f);
+        }
+        mWrittenColors = colors;
+    }
+
+    /**
+     * Applies the calibration, multiplied with the additional adjustment.
+     */
     private synchronized void updateColorAdjustment() {
         if (!mUseColorAdjustment) {
             return;
         }
+
+        adoptColors(mWrittenAdjustment);
 
         final float[] rgb = getDefaultAdjustment();
 
@@ -309,8 +367,14 @@ public class DisplayHardwareController extends LiveDisplayFeature {
         if (currentColors[0] == targetColors[0] &&
                 currentColors[1] == targetColors[1] &&
                 currentColors[2] == targetColors[2]) {
+            if (mAnimator == null || !mAnimator.isRunning()) {
+                rememberColors(currentInts);
+            }
             return;
         }
+
+        // unknown until the animation has reached its end
+        mWrittenColors = null;
 
         // max 500 ms, scaled vs. the largest delta
         long duration = (long)(750 * (Math.max(Math.max(
@@ -341,6 +405,9 @@ public class DisplayHardwareController extends LiveDisplayFeature {
                             (int) (value[1] * mMaxColor),
                             (int) (value[2] * mMaxColor)
                     });
+                    if (animation.getAnimatedFraction() >= 1.0f) {
+                        rememberColors(mHardware.getDisplayColorCalibration());
+                    }
                     screenRefresh();
                 }
             }
