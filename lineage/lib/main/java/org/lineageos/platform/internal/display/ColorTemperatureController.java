@@ -96,6 +96,11 @@ public class ColorTemperatureController extends LiveDisplayFeature {
     private final float[] mNightLightCoefficients;
     private final float[] mNightLightCoefficientsNative;
     private final int mNightLightDefaultTemperature;
+    private final int mNightLightMinTemperature;
+    private final int mNightLightMaxTemperature;
+
+    /** How much Night Light's steps are bent, see {@link #nightLightRgb}. */
+    private static final float NIGHT_LIGHT_BEND = 0.12f;
     private float[] mNightLightRgb = new float[] { 1.0f, 1.0f, 1.0f };
 
     private final boolean mExtraDimInHardware;
@@ -150,6 +155,10 @@ public class ColorTemperatureController extends LiveDisplayFeature {
                 "config_nightDisplayColorTemperatureCoefficientsNative");
         mNightLightDefaultTemperature = getFrameworkInteger(
                 "config_nightDisplayColorTemperatureDefault", 2850);
+        mNightLightMinTemperature = getFrameworkInteger(
+                "config_nightDisplayColorTemperatureMin", 2596);
+        mNightLightMaxTemperature = getFrameworkInteger(
+                "config_nightDisplayColorTemperatureMax", 4082);
 
         // Not with LiveDisplay's own color temperature, which uses the same adjustment slot.
         mExtraDimInHardware = !mUseTemperatureAdjustment
@@ -366,20 +375,42 @@ public class ColorTemperatureController extends LiveDisplayFeature {
      * are meant for linear ones. Converted ones only have half the effect (at the strongest
      * setting 70 % of the blue is left instead of 46 %).
      *
+     * Only the two ends of the slider come from the coefficients. In between, equal steps of the
+     * slider lead to steps of about the same visible size (CIEDE2000 on white and grey, biggest
+     * against smallest: 1.2 and 1.1 instead of 1.2 and 1.4).
+     *
      * @param cct color temperature in Kelvin
      * @param linear whether ColorDisplayService uses linear-space matrices
      * @return red, green and blue scales between 0 and 1
      */
     private float[] nightLightRgb(int cct, boolean linear) {
         final float[] c = linear ? mNightLightCoefficients : mNightLightCoefficientsNative;
-        final float[] rgb = new float[3];
+        final float[] rgb = new float[] { 1.0f, 1.0f, 1.0f };
+        if (c.length < 9 || mNightLightMaxTemperature <= mNightLightMinTemperature) {
+            return rgb;
+        }
+        final float position = MathUtils.constrain((float) (cct - mNightLightMinTemperature)
+                / (mNightLightMaxTemperature - mNightLightMinTemperature), 0.0f, 1.0f);
+        final float share = position * (1.0f + NIGHT_LIGHT_BEND * (1.0f - position));
         for (int i = 0; i < 3; i++) {
-            float v = (c.length >= 9)
-                    ? (float) cct * cct * c[i * 3] + cct * c[i * 3 + 1] + c[i * 3 + 2]
-                    : 1.0f;
-            rgb[i] = MathUtils.constrain(v, 0.0f, 1.0f);
+            final float strong = nightLightScale(c, i, mNightLightMinTemperature);
+            final float weak = nightLightScale(c, i, mNightLightMaxTemperature);
+            rgb[i] = strong + (weak - strong) * share;
         }
         return rgb;
+    }
+
+    /**
+     * Computes what AOSP's coefficients say for one channel.
+     *
+     * @param c nine coefficients, three for each channel
+     * @param channel 0 for red, 1 for green, 2 for blue
+     * @param cct color temperature in Kelvin
+     * @return the scale of the channel, between 0 and 1
+     */
+    private static float nightLightScale(float[] c, int channel, int cct) {
+        return MathUtils.constrain((float) cct * cct * c[channel * 3]
+                + cct * c[channel * 3 + 1] + c[channel * 3 + 2], 0.0f, 1.0f);
     }
 
     /**
