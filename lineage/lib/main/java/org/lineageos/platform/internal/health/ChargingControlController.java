@@ -148,10 +148,15 @@ public class ChargingControlController extends LineageHealthFeature {
             return false;
         }
 
-        mCurrentProvider = getProviderForMode(mode);
-
-        if (mCurrentProvider == null) {
+        ChargingControlProvider provider = getProviderForMode(mode);
+        if (provider == null) {
             return false;
+        }
+
+        if (provider != mCurrentProvider) {
+            // Otherwise, its limit or pause would stay in the hardware
+            mCurrentProvider.disable();
+            mCurrentProvider = provider;
         }
 
         putInt(LineageSettings.System.CHARGING_CONTROL_MODE, mode);
@@ -173,9 +178,6 @@ public class ChargingControlController extends LineageHealthFeature {
         } else if (mode == MODE_AUTO || mode == MODE_MANUAL) {
             if (mDeadline.isSupported()) {
                 return mDeadline;
-            }
-            if (mLimit.isSupported()) {
-                return mLimit;
             }
             if (mToggle.isSupported()) {
                 return mToggle;
@@ -419,6 +421,18 @@ public class ChargingControlController extends LineageHealthFeature {
 
         int mode = getMode();
         int limit = getLimit();
+
+        if (!isProvideSupportCCMode(mode)) {
+            // The mode can also change without setMode(), for example in a backup
+            ChargingControlProvider provider = getProviderForMode(mode);
+            mCurrentProvider.disable();
+            if (provider == null || !provider.isChargingControlModeSupported(mode)) {
+                Log.e(TAG, "No provider for mode " + mode);
+                mChargingNotification.cancel();
+                return;
+            }
+            mCurrentProvider = provider;
+        }
 
         mCurrentProvider.enable();
 
