@@ -1694,6 +1694,17 @@ public final class LineageSettings {
                 sBooleanValidator;
 
         /**
+         * Whether the PIN screen shows round dots instead of different shapes
+         * 0 = off, 1 = on
+         */
+        public static final String LOCKSCREEN_PIN_ROUND_DOTS =
+                "lockscreen_pin_round_dots";
+
+        /** @hide */
+        public static final Validator LOCKSCREEN_PIN_ROUND_DOTS_VALIDATOR =
+                sBooleanValidator;
+
+        /**
          * Whether keyguard will rotate to landscape mode
          * 0 = false, 1 = true
          */
@@ -2213,6 +2224,7 @@ public final class LineageSettings {
             VALIDATORS.put(BLUETOOTH_ACCEPT_ALL_FILES, BLUETOOTH_ACCEPT_ALL_FILES_VALIDATOR);
             VALIDATORS.put(LOCKSCREEN_PIN_SCRAMBLE_LAYOUT,
                     LOCKSCREEN_PIN_SCRAMBLE_LAYOUT_VALIDATOR);
+            VALIDATORS.put(LOCKSCREEN_PIN_ROUND_DOTS, LOCKSCREEN_PIN_ROUND_DOTS_VALIDATOR);
             VALIDATORS.put(LOCKSCREEN_ROTATION, LOCKSCREEN_ROTATION_VALIDATOR);
             VALIDATORS.put(SHOW_ALARM_ICON, SHOW_ALARM_ICON_VALIDATOR);
             VALIDATORS.put(STATUS_BAR_IME_SWITCHER, STATUS_BAR_IME_SWITCHER_VALIDATOR);
