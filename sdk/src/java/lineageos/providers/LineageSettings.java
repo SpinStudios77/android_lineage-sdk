@@ -3012,6 +3012,18 @@ public final class LineageSettings {
 
         /** @hide */
         public static final Validator NAVBAR_KEEP_HOME_KEY_VALIDATOR = sBooleanValidator;
+
+        /**
+         * Whether screenshots that the user takes also show windows that forbid it
+         * ({@link android.view.WindowManager.LayoutParams#FLAG_SECURE}). Screen recordings, casting
+         * and the screenshots of apps don't show them in any case.
+         * 0 = off (default), 1 = on
+         * @hide
+         */
+        public static final String SCREENSHOT_SECURE_WINDOWS = "screenshot_secure_windows";
+
+        /** @hide */
+        public static final Validator SCREENSHOT_SECURE_WINDOWS_VALIDATOR = sBooleanValidator;
         // endregion
 
         /**
@@ -3044,6 +3056,7 @@ public final class LineageSettings {
             VALIDATORS.put(TRUST_WARNINGS, TRUST_WARNINGS_VALIDATOR);
             VALIDATORS.put(VOLUME_PANEL_ON_LEFT, VOLUME_PANEL_ON_LEFT_VALIDATOR);
             VALIDATORS.put(NAVBAR_KEEP_HOME_KEY, NAVBAR_KEEP_HOME_KEY_VALIDATOR);
+            VALIDATORS.put(SCREENSHOT_SECURE_WINDOWS, SCREENSHOT_SECURE_WINDOWS_VALIDATOR);
         }
     }
 
