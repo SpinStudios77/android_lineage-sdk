@@ -3016,7 +3016,8 @@ public final class LineageSettings {
         /**
          * Whether screenshots that the user takes also show windows that forbid it
          * ({@link android.view.WindowManager.LayoutParams#FLAG_SECURE}). Screen recordings, casting
-         * and the screenshots of apps don't show them in any case.
+         * and the screenshots of apps don't show them in any case. Only works with a screen lock,
+         * which is needed to change it.
          * 0 = off (default), 1 = on
          * @hide
          */
@@ -3024,6 +3025,17 @@ public final class LineageSettings {
 
         /** @hide */
         public static final Validator SCREENSHOT_SECURE_WINDOWS_VALIDATOR = sBooleanValidator;
+
+        /**
+         * Whether such a screenshot is only saved after the user has entered the screen lock, see
+         * {@link #SCREENSHOT_SECURE_WINDOWS}.
+         * 0 = off (default), 1 = on
+         * @hide
+         */
+        public static final String SCREENSHOT_SECURE_WINDOWS_ASK = "screenshot_secure_windows_ask";
+
+        /** @hide */
+        public static final Validator SCREENSHOT_SECURE_WINDOWS_ASK_VALIDATOR = sBooleanValidator;
         // endregion
 
         /**
@@ -3057,6 +3069,7 @@ public final class LineageSettings {
             VALIDATORS.put(VOLUME_PANEL_ON_LEFT, VOLUME_PANEL_ON_LEFT_VALIDATOR);
             VALIDATORS.put(NAVBAR_KEEP_HOME_KEY, NAVBAR_KEEP_HOME_KEY_VALIDATOR);
             VALIDATORS.put(SCREENSHOT_SECURE_WINDOWS, SCREENSHOT_SECURE_WINDOWS_VALIDATOR);
+            VALIDATORS.put(SCREENSHOT_SECURE_WINDOWS_ASK, SCREENSHOT_SECURE_WINDOWS_ASK_VALIDATOR);
         }
     }
 
