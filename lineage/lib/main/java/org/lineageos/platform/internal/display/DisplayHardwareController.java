@@ -65,6 +65,12 @@ public class DisplayHardwareController extends LiveDisplayFeature {
     /** The colors in the hardware after our last change, null while they are unknown. */
     private int[] mWrittenColors;
 
+    /** When to try again if the hardware didn't answer, in ms: init needs 5 s for a restart. */
+    private static final int RETRY_DELAY = 6000;
+    private static final int MAX_RETRIES = 10;
+    private int mRetries;
+    private final Runnable mRetry = this::updateColorAdjustment;
+
     /** The additional adjustment that is part of mWrittenColors. */
     private final float[] mWrittenAdjustment = getDefaultAdjustment();
 
@@ -357,8 +363,21 @@ public class DisplayHardwareController extends LiveDisplayFeature {
      */
     private synchronized void animateDisplayColor(float[] targetColors) {
 
+        mHandler.removeCallbacks(mRetry);
+
         // always start with the current values in the hardware
         int[] currentInts = mHardware.getDisplayColorCalibration();
+        if (currentInts == null) {
+            // The service has ended or can't read them. It isn't worth a crash of the system.
+            Slog.w(TAG, "No answer about the display's colors");
+            mWrittenColors = null;
+            if (mRetries < MAX_RETRIES) {
+                mRetries++;
+                mHandler.postDelayed(mRetry, RETRY_DELAY);
+            }
+            return;
+        }
+        mRetries = 0;
         float[] currentColors = new float[] {
                 (float)currentInts[0] / (float)mMaxColor,
                 (float)currentInts[1] / (float)mMaxColor,

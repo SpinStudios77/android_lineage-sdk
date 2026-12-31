@@ -251,11 +251,27 @@ public final class LineageHardwareManager {
         return isSupportedAIDL(feature) || isSupportedHWC2(feature);
     }
 
+    /**
+     * Tells whether a feature has an AIDL service and connects to it at the first use. If the
+     * service has ended since then, init has started it again, and it is looked up anew. Without
+     * waiting: until it is there, calls fail like before.
+     *
+     * @param feature The Lineage Hardware feature
+     * @return true if mAIDLMap has the service
+     */
     private boolean isSupportedAIDL(int feature) {
         if (!mAIDLMap.containsKey(feature)) {
             mAIDLMap.put(feature, getAIDLService(feature));
         }
-        return mAIDLMap.get(feature) != null;
+        final IBinder service = mAIDLMap.get(feature);
+        if (service != null && !service.isBinderAlive()) {
+            final IBinder restarted = ServiceManager.checkService(getAIDLServiceName(feature));
+            if (restarted != null) {
+                Log.i(TAG, "Connected to " + getAIDLServiceName(feature) + " again");
+                mAIDLMap.put(feature, restarted);
+            }
+        }
+        return service != null;
     }
 
     private boolean isSupportedHWC2(int feature) {
@@ -268,56 +284,56 @@ public final class LineageHardwareManager {
         return false;
     }
 
+    /**
+     * Connects to the service of a feature. Waits for it if the device has one, during the start
+     * it may not run yet.
+     *
+     * @param feature The Lineage Hardware feature
+     * @return the service, or null if the device has none
+     */
     private IBinder getAIDLService(int feature) {
+        final String name = getAIDLServiceName(feature);
+        return name != null ? ServiceManager.waitForDeclaredService(name) : null;
+    }
+
+    /**
+     * @param feature The Lineage Hardware feature
+     * @return the name of the service for it, or null if there is no such service
+     */
+    private static String getAIDLServiceName(int feature) {
         switch (feature) {
             case FEATURE_ADAPTIVE_BACKLIGHT:
-                return ServiceManager.waitForDeclaredService(
-                        IAdaptiveBacklight.DESCRIPTOR + "/default");
+                return IAdaptiveBacklight.DESCRIPTOR + "/default";
             case FEATURE_ANTI_FLICKER:
-                return ServiceManager.waitForDeclaredService(
-                        IAntiFlicker.DESCRIPTOR + "/default");
+                return IAntiFlicker.DESCRIPTOR + "/default";
             case FEATURE_AUTO_CONTRAST:
-                return ServiceManager.waitForDeclaredService(
-                        IAutoContrast.DESCRIPTOR + "/default");
+                return IAutoContrast.DESCRIPTOR + "/default";
             case FEATURE_COLOR_BALANCE:
-                return ServiceManager.waitForDeclaredService(
-                        IColorBalance.DESCRIPTOR + "/default");
+                return IColorBalance.DESCRIPTOR + "/default";
             case FEATURE_COLOR_ENHANCEMENT:
-                return ServiceManager.waitForDeclaredService(
-                        IColorEnhancement.DESCRIPTOR + "/default");
+                return IColorEnhancement.DESCRIPTOR + "/default";
             case FEATURE_DISPLAY_COLOR_CALIBRATION:
-                return ServiceManager.waitForDeclaredService(
-                        IDisplayColorCalibration.DESCRIPTOR + "/default");
+                return IDisplayColorCalibration.DESCRIPTOR + "/default";
             case FEATURE_DISPLAY_MODES:
-                return ServiceManager.waitForDeclaredService(
-                        IDisplayModes.DESCRIPTOR + "/default");
+                return IDisplayModes.DESCRIPTOR + "/default";
             case FEATURE_HIGH_TOUCH_POLLING_RATE:
-                return ServiceManager.waitForDeclaredService(
-                        IHighTouchPollingRate.DESCRIPTOR + "/default");
+                return IHighTouchPollingRate.DESCRIPTOR + "/default";
             case FEATURE_HIGH_TOUCH_SENSITIVITY:
-                return ServiceManager.waitForDeclaredService(
-                        IGloveMode.DESCRIPTOR + "/default");
+                return IGloveMode.DESCRIPTOR + "/default";
             case FEATURE_KEY_DISABLE:
-                return ServiceManager.waitForDeclaredService(
-                        IKeyDisabler.DESCRIPTOR + "/default");
+                return IKeyDisabler.DESCRIPTOR + "/default";
             case FEATURE_KEY_SWAP:
-                return ServiceManager.waitForDeclaredService(
-                        IKeySwapper.DESCRIPTOR + "/default");
+                return IKeySwapper.DESCRIPTOR + "/default";
             case FEATURE_PICTURE_ADJUSTMENT:
-                return ServiceManager.waitForDeclaredService(
-                        IPictureAdjustment.DESCRIPTOR + "/default");
+                return IPictureAdjustment.DESCRIPTOR + "/default";
             case FEATURE_READING_ENHANCEMENT:
-                return ServiceManager.waitForDeclaredService(
-                        IReadingEnhancement.DESCRIPTOR + "/default");
+                return IReadingEnhancement.DESCRIPTOR + "/default";
             case FEATURE_SUNLIGHT_ENHANCEMENT:
-                return ServiceManager.waitForDeclaredService(
-                        ISunlightEnhancement.DESCRIPTOR + "/default");
+                return ISunlightEnhancement.DESCRIPTOR + "/default";
             case FEATURE_TOUCH_HOVERING:
-                return ServiceManager.waitForDeclaredService(
-                        IStylusMode.DESCRIPTOR + "/default");
+                return IStylusMode.DESCRIPTOR + "/default";
             case FEATURE_TOUCHSCREEN_GESTURES:
-                return ServiceManager.waitForDeclaredService(
-                        ITouchscreenGesture.DESCRIPTOR + "/default");
+                return ITouchscreenGesture.DESCRIPTOR + "/default";
         }
         return null;
     }
@@ -493,7 +509,7 @@ public final class LineageHardwareManager {
             if (checkService()) {
                 return sService.getDisplayColorCalibration();
             }
-        } catch (RemoteException e) {
+        } catch (RemoteException | UnsupportedOperationException e) {
         }
         return null;
     }
@@ -566,7 +582,7 @@ public final class LineageHardwareManager {
             if (checkService()) {
                 return sService.setDisplayColorCalibration(rgb);
             }
-        } catch (RemoteException e) {
+        } catch (RemoteException | UnsupportedOperationException e) {
         }
         return false;
     }
